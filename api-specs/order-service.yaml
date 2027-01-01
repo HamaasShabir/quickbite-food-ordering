@@ -1,0 +1,139 @@
+openapi: 3.0.3
+info:
+  title: Order Service API
+  version: 1.0.0
+  description: |
+    Places and tracks orders. Uses Event Sourcing (every change is an event)
+    and CQRS (commands write events; queries read a separate read model).
+servers:
+  - url: http://localhost:8082
+paths:
+  /orders:
+    post:
+      summary: "ACTION (command) - Place an order (Customer)"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PlaceOrderCommand" }
+      responses:
+        "201":
+          description: Order placed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  orderId: { type: string, example: ORD-1A2B3C4D }
+        "400": { $ref: "#/components/responses/Error" }
+    get:
+      summary: "QUERY - List all orders (read model)"
+      responses:
+        "200":
+          description: Orders
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/OrderView" }
+  /orders/{orderId}:
+    get:
+      summary: "QUERY - Track one order (read model)"
+      parameters: [ { $ref: "#/components/parameters/OrderId" } ]
+      responses:
+        "200":
+          description: The order
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OrderView" }
+        "404": { $ref: "#/components/responses/Error" }
+  /orders/{orderId}/events:
+    get:
+      summary: "QUERY - Full event history of an order (event store)"
+      parameters: [ { $ref: "#/components/parameters/OrderId" } ]
+      responses:
+        "200":
+          description: Events, oldest first
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/OrderEvent" }
+        "404": { $ref: "#/components/responses/Error" }
+  /orders/{orderId}/cancel:
+    post:
+      summary: "ACTION (command) - Cancel an order"
+      parameters: [ { $ref: "#/components/parameters/OrderId" } ]
+      responses:
+        "200": { description: Cancelled }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /orders/{orderId}/delivered:
+    post:
+      summary: "ACTION (command) - Mark delivered (called by delivery-service)"
+      parameters: [ { $ref: "#/components/parameters/OrderId" } ]
+      responses:
+        "200": { description: Delivered }
+        "404": { $ref: "#/components/responses/Error" }
+  /orders/rebuild-read-model:
+    post:
+      summary: "Admin - Delete the read model and rebuild it by replaying all events"
+      responses:
+        "200":
+          description: Rebuilt
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  eventsReplayed: { type: integer }
+components:
+  parameters:
+    OrderId:
+      name: orderId
+      in: path
+      required: true
+      schema: { type: string, example: ORD-1A2B3C4D }
+  responses:
+    Error:
+      description: Error
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              error: { type: string }
+  schemas:
+    PlaceOrderCommand:
+      type: object
+      required: [customerName, address, items]
+      properties:
+        customerName: { type: string, example: Harsh }
+        address: { type: string, example: "Hostel A, Room 12" }
+        items:
+          type: array
+          items:
+            type: object
+            properties:
+              menuItemId: { type: integer, example: 1 }
+              quantity: { type: integer, example: 2 }
+    OrderView:
+      type: object
+      properties:
+        orderId: { type: string }
+        customerName: { type: string }
+        address: { type: string }
+        items: { type: string, example: "2 x Margherita Pizza" }
+        total: { type: number }
+        status: { type: string, enum: [PLACED, OUT_FOR_DELIVERY, DELIVERED, CANCELLED] }
+        driver: { type: string }
+        deliveryId: { type: integer }
+        lastUpdated: { type: string, format: date-time }
+    OrderEvent:
+      type: object
+      properties:
+        id: { type: integer }
+        orderId: { type: string }
+        type: { type: string, enum: [ORDER_PLACED, DRIVER_ASSIGNED, ORDER_DELIVERED, ORDER_CANCELLED] }
+        payload: { type: string, description: JSON data of the event }
+        occurredAt: { type: string, format: date-time }
