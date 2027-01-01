@@ -1,0 +1,64 @@
+openapi: 3.0.3
+info:
+  title: Menu Service API
+  version: 1.0.0
+  description: Owns the food catalogue (restaurants, items, prices, availability).
+servers:
+  - url: http://localhost:8081
+paths:
+  /menu:
+    get:
+      summary: "QUERY - List all menu items"
+      responses:
+        "200":
+          description: List of menu items
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/MenuItem" }
+    post:
+      summary: "ACTION - Add a new menu item (Restaurant Owner)"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MenuItem" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MenuItem" }
+  /menu/{id}:
+    get:
+      summary: "QUERY - Get one menu item"
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      responses:
+        "200":
+          description: The menu item
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MenuItem" }
+        "404": { description: Not found }
+  /menu/{id}/availability:
+    patch:
+      summary: "ACTION - Mark an item available / sold out"
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+        - { name: available, in: query, required: true, schema: { type: boolean } }
+      responses:
+        "200": { description: Updated }
+        "404": { description: Not found }
+components:
+  schemas:
+    MenuItem:
+      type: object
+      properties:
+        id: { type: integer, example: 1 }
+        name: { type: string, example: Margherita Pizza }
+        restaurant: { type: string, example: Pizza Palace }
+        category: { type: string, example: Pizza }
+        price: { type: number, example: 249.0 }
+        available: { type: boolean, example: true }
