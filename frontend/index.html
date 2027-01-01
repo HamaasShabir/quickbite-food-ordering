@@ -357,3 +357,243 @@
 </div>
 <div id="toasts"></div>
 
+<script>
+  // Served by nginx on :8080 (docker compose) -> use the /api proxy.
+  // Opened any other way (double-click the file, Live Server, etc.) -> call services directly.
+  const direct = location.port !== '8080';
+  const API = {
+    menu:     direct ? 'http://localhost:8081' : '/api/menu-service',
+    order:    direct ? 'http://localhost:8082' : '/api/order-service',
+    delivery: direct ? 'http://localhost:8083' : '/api/delivery-service'
+  };
+
+  let menu = [], orders = [], category = 'All', selected = null;
+  const cart = {}; // menuItemId -> quantity
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const inr = (n) => '₹' + Number(n || 0).toLocaleString('en-IN');
+
+  async function call(url, options) {
+    const res = await fetch(url, options);
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(body.error || ('HTTP ' + res.status));
+    return body;
+  }
+
+  function toast(title, msg, kind = '') {
+    const el = document.createElement('div');
+    el.className = 'toast ' + kind;
+    el.innerHTML = `<div class="bar"></div><div><b>${esc(title)}</b><span class="muted">${esc(msg)}</span></div>`;
+    $('toasts').appendChild(el);
+    setTimeout(() => el.remove(), 4200);
+  }
+
+  /* ---------- health ---------- */
+  async function checkHealth() {
+    const checks = [['menu', API.menu + '/menu'], ['order', API.order + '/orders'], ['delivery', API.delivery + '/deliveries']];
+    let allUp = true;
+    await Promise.all(checks.map(async ([k, url]) => {
+      const t0 = performance.now();
+      try {
+        const r = await fetch(url);
+        if (!r.ok) throw 0;
+        $('h-' + k).className = 'dot up';
+        $('l-' + k).textContent = Math.round(performance.now() - t0) + ' ms';
+      } catch {
+        allUp = false;
+        $('h-' + k).className = 'dot down';
+        $('l-' + k).textContent = 'down';
+      }
+    }));
+    $('env-dot').className = 'dot ' + (allUp ? 'up' : 'down');
+    $('env').textContent = allUp ? 'ALL SYSTEMS NOMINAL' : 'DEGRADED';
+  }
+
+  /* ---------- menu ---------- */
+  async function loadMenu() {
+    try {
+      menu = await call(API.menu + '/menu');
+      renderFilters(); renderMenu();
+    } catch (e) {
+      $('menu').innerHTML = `<div class="placeholder">menu-service unreachable — ${esc(e.message)}</div>`;
+    }
+  }
+  function renderFilters() {
+    const cats = ['All', ...new Set(menu.map(m => m.category))];
+    $('filters').innerHTML = cats.map(c =>
+      `<button class="filter ${c === category ? 'on' : ''}" onclick="setCategory('${esc(c)}')">${esc(c)}</button>`).join('');
+  }
+  function setCategory(c) { category = c; renderFilters(); renderMenu(); }
+  function renderMenu() {
+    const list = menu.filter(m => category === 'All' || m.category === category);
+    $('menu').innerHTML = list.map(m => `
+      <div class="item ${m.available ? '' : 'sold'}">
+        <div class="cat">${esc(m.category)}</div>
+        <h3>${esc(m.name)}</h3>
+        <div class="rest">${esc(m.restaurant)}</div>
+        <div class="row">
+          <span class="price">${inr(m.price)}</span>
+          ${m.available
+            ? `<button class="btn sm" onclick="addToCart(${m.id})">+ Add</button>`
+            : `<span class="pill CANCELLED">SOLD OUT</span>`}
+        </div>
+        <div class="sku">SKU-${String(m.id).padStart(4, '0')}</div>
+      </div>`).join('');
+  }
+
+  /* ---------- cart ---------- */
+  function addToCart(id) { cart[id] = (cart[id] || 0) + 1; renderCart(); }
+  function changeQty(id, d) { cart[id] += d; if (cart[id] <= 0) delete cart[id]; renderCart(); }
+  function renderCart() {
+    const ids = Object.keys(cart);
+    let total = 0;
+    $('cart').innerHTML = ids.length === 0 ? '<div class="cart-empty">Cart is empty — add items from the catalog</div>' : ids.map(id => {
+      const m = menu.find(x => x.id == id);
+      total += m.price * cart[id];
+      return `<div class="cline">
+        <span class="n">${esc(m.name)}<div class="q">${inr(m.price)} × ${cart[id]}</div></span>
+        <span class="qty"><button onclick="changeQty(${id},-1)" aria-label="Decrease">−</button><span class="money">${cart[id]}</span><button onclick="changeQty(${id},1)" aria-label="Increase">+</button></span>
+      </div>`;
+    }).join('');
+    $('cartTotal').textContent = inr(total);
+  }
+
+  async function placeOrder() {
+    const items = Object.keys(cart).map(id => ({ menuItemId: Number(id), quantity: cart[id] }));
+    const btn = $('placeBtn');
+    btn.disabled = true; btn.textContent = 'Submitting…';
+    try {
+      const res = await call(API.order + '/orders', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ customerName: $('name').value, address: $('address').value, items })
+      });
+      toast('Order placed', res.orderId + ' · driver being assigned', 'ok');
+      Object.keys(cart).forEach(k => delete cart[k]);
+      renderCart();
+      await loadOrders();
+      showEvents(res.orderId);
+    } catch (e) {
+      toast('Order rejected', e.message, 'err');
+    } finally {
+      btn.disabled = false; btn.textContent = 'Place Order →';
+    }
+  }
+
+  /* ---------- orders ---------- */
+  async function loadOrders() {
+    try {
+      orders = await call(API.order + '/orders');
+      renderOrders(); renderKpis();
+    } catch (e) {
+      $('orderRows').innerHTML = `<tr class="empty-row"><td colspan="7">order-service unreachable — ${esc(e.message)}</td></tr>`;
+    }
+  }
+  function renderKpis() {
+    const live = orders.filter(o => o.status !== 'CANCELLED');
+    const delivered = orders.filter(o => o.status === 'DELIVERED').length;
+    const cancelled = orders.length - live.length;
+    $('k-orders').textContent = orders.length;
+    $('k-orders-sub').textContent = cancelled ? `${cancelled} cancelled` : 'across all customers';
+    $('k-rev').textContent = inr(live.reduce((s, o) => s + o.total, 0));
+    $('k-active').textContent = orders.filter(o => o.status === 'OUT_FOR_DELIVERY').length;
+    $('k-rate').textContent = live.length ? Math.round((delivered / live.length) * 100) + '%' : '0%';
+    $('k-rate-sub').textContent = `${delivered} of ${live.length} delivered`;
+  }
+  function renderOrders() {
+    const q = $('search').value.trim().toLowerCase();
+    const list = orders.filter(o => !q || [o.orderId, o.customerName, o.items, o.address, o.driver, o.status]
+      .some(v => String(v || '').toLowerCase().includes(q)));
+    $('orderRows').innerHTML = list.length === 0
+      ? `<tr class="empty-row"><td colspan="7">${orders.length ? 'No orders match your search.' : 'No orders yet — place one from the panel above.'}</td></tr>`
+      : list.map(o => `
+        <tr class="${o.orderId === selected ? 'sel' : ''}" onclick="showEvents('${esc(o.orderId)}')">
+          <td><span class="oid">${esc(o.orderId)}</span></td>
+          <td>${esc(o.customerName)}<div class="muted">${esc(o.address)}</div></td>
+          <td>${esc(o.items)}</td>
+          <td class="money">${inr(o.total)}</td>
+          <td>${o.driver ? esc(o.driver) : '<span class="muted">—</span>'}</td>
+          <td><span class="pill ${esc(o.status)}">${esc(o.status.replaceAll('_', ' '))}</span></td>
+          <td><div class="actions" onclick="event.stopPropagation()">
+            ${o.status === 'OUT_FOR_DELIVERY' ? `<button class="btn sm ok" onclick="deliver(${o.deliveryId})">✓ Deliver</button>` : ''}
+            ${o.status === 'PLACED' || o.status === 'OUT_FOR_DELIVERY' ? `<button class="btn sm danger" onclick="cancelOrder('${esc(o.orderId)}')">Cancel</button>` : ''}
+          </div></td>
+        </tr>`).join('');
+  }
+
+  /* ---------- events ---------- */
+  async function showEvents(orderId) {
+    selected = orderId; renderOrders();
+    try {
+      const events = await call(API.order + '/orders/' + orderId + '/events');
+      $('evFor').innerHTML = `stream <span class="oid">${esc(orderId)}</span> · ${events.length} events`;
+      $('timeline').innerHTML = '<div class="timeline">' + events.map(e => {
+        let data = {};
+        try { data = JSON.parse(e.payload); } catch {}
+        const kv = Object.entries(data).map(([k, v]) =>
+          `<span>${esc(k)}: <b>${esc(k === 'total' ? inr(v) : v)}</b></span>`).join('');
+        return `<div class="ev ${esc(e.type)}">
+          <span class="node"></span>
+          <div class="head">
+            <span class="type">${esc(e.type)}</span><span class="seq">#${e.id}</span>
+            <span class="time">${new Date(e.occurredAt).toLocaleString()}</span>
+          </div>
+          ${kv ? `<div class="kv">${kv}</div>` : ''}
+        </div>`;
+      }).join('') + '</div>';
+    } catch (e) {
+      toast('Could not load events', e.message, 'err');
+    }
+  }
+
+  async function deliver(deliveryId) {
+    try {
+      const d = await call(API.delivery + '/deliveries/' + deliveryId + '/complete', { method: 'POST' });
+      toast('Delivered', d.orderId + ' completed by ' + d.driver, 'ok');
+      await loadOrders();
+      if (selected === d.orderId) showEvents(d.orderId);
+    } catch (e) { toast('Delivery failed', e.message, 'err'); }
+  }
+
+  async function cancelOrder(orderId) {
+    try {
+      await call(API.order + '/orders/' + orderId + '/cancel', { method: 'POST' });
+      toast('Order cancelled', orderId);
+      await loadOrders();
+      if (selected === orderId) showEvents(orderId);
+    } catch (e) { toast('Cannot cancel', e.message, 'err'); }
+  }
+
+  async function rebuild() {
+    try {
+      const res = await call(API.order + '/orders/rebuild-read-model', { method: 'POST' });
+      toast('Read model rebuilt', `Replayed ${res.eventsReplayed} events from the event store`, 'ok');
+      await loadOrders();
+    } catch (e) { toast('Replay failed', e.message, 'err'); }
+  }
+
+  /* ---------- nav highlight + clock ---------- */
+  const links = [...document.querySelectorAll('nav a')];
+  const sections = links.map(a => document.querySelector(a.getAttribute('href')));
+  function highlightNav() {
+    let i = 0;
+    sections.forEach((s, j) => { if (s.getBoundingClientRect().top < innerHeight * 0.35) i = j; });
+    if (innerHeight + scrollY >= document.documentElement.scrollHeight - 4) i = sections.length - 1; // at bottom
+    links.forEach((a, j) => a.classList.toggle('active', j === i));
+  }
+  addEventListener('scroll', highlightNav, { passive: true });
+  links.forEach(a => a.addEventListener('click', () => links.forEach(x => x.classList.toggle('active', x === a))));
+  setInterval(() => { $('clock').textContent = new Date().toLocaleTimeString('en-GB'); }, 1000);
+
+  async function refreshAll(manual) {
+    await Promise.all([checkHealth(), loadOrders()]);
+    if (manual) toast('Synced', 'Latest state pulled from all services');
+  }
+
+  renderCart();
+  loadMenu();
+  refreshAll();
+  setInterval(refreshAll, 10000);
+</script>
+</body>
+</html>
