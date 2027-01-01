@@ -1,0 +1,60 @@
+openapi: 3.0.3
+info:
+  title: Delivery Service API
+  version: 1.0.0
+  description: Assigns drivers to orders and tracks delivery.
+servers:
+  - url: http://localhost:8083
+paths:
+  /deliveries:
+    post:
+      summary: "ACTION - Assign a driver to an order (called by order-service)"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                orderId: { type: string, example: ORD-1A2B3C4D }
+                address: { type: string, example: "Hostel A, Room 12" }
+      responses:
+        "201":
+          description: Driver assigned
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Delivery" }
+    get:
+      summary: "QUERY - List all deliveries"
+      responses:
+        "200":
+          description: Deliveries
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Delivery" }
+  /deliveries/{id}/complete:
+    post:
+      summary: "ACTION - Driver marks delivery complete (notifies order-service)"
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      responses:
+        "200":
+          description: Delivered
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Delivery" }
+        "404": { description: Not found }
+components:
+  schemas:
+    Delivery:
+      type: object
+      properties:
+        id: { type: integer }
+        orderId: { type: string }
+        address: { type: string }
+        driver: { type: string, example: Priya }
+        status: { type: string, enum: [ASSIGNED, DELIVERED] }
+        assignedAt: { type: string, format: date-time }
+        deliveredAt: { type: string, format: date-time }
