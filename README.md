@@ -129,3 +129,6 @@ ORDER_PLACED  →  DRIVER_ASSIGNED  →  ORDER_DELIVERED
       └──────────────┴──────────→  ORDER_CANCELLED
 ```
 
+## Credits
+
+Project by Harsh Dubey and Deep Singh Deo.
