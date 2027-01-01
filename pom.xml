@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  UMBRELLA PROJECT (Syllabus Unit IV: "Hooking Services Up with an Umbrella Project")
+  This parent POM only groups the microservices so they can be built with ONE command:
+      mvn clean package
+  Each service is still an independent Spring Boot app with its own pom, database and port.
+-->
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <groupId>com.food</groupId>
+    <artifactId>food-ordering-system</artifactId>
+    <version>1.0.0</version>
+    <packaging>pom</packaging>
+    <name>Food Ordering System (Umbrella Project)</name>
+
+    <modules>
+        <module>menu-service</module>
+        <module>order-service</module>
+        <module>delivery-service</module>
+    </modules>
+</project>
